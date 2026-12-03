@@ -1,0 +1,160 @@
+from pathlib import Path
+
+import streamlit as st
+
+from src.data.loader import load_dataset
+from src.data.profiler import profile_dataset
+from src.workflow.automl import run_automl
+
+st.set_page_config(
+    page_title="AutoML Platform",
+    page_icon="",
+    layout="wide",
+)
+
+st.title("AutoML Platform")
+st.write(
+    "Upload your dataset, select a target column, "
+    "and let the platform train and evaluate machine learning models."
+)
+
+uploaded_file = st.file_uploader(
+    "Upload your dataset",
+    type=["csv", "xlsx"],
+)
+
+if uploaded_file is not None:
+
+    try:
+        df = load_dataset(
+            uploaded_file,
+            filename=uploaded_file.name,
+        )
+
+        st.success("Dataset uploaded successfully.")
+
+        st.subheader("Dataset Preview")
+        st.dataframe(df.head(10), use_container_width=True)
+
+        profile = profile_dataset(df)
+
+        st.subheader("Dataset Overview")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric("Rows", profile["total_rows"])
+        col2.metric("Columns", profile["total_columns"])
+        col3.metric("Missing Values", profile["total_missing_values"])
+        col4.metric("Duplicate Rows", profile["duplicate_rows"])
+
+        with st.expander("View Dataset Profile"):
+            st.write("**Numeric Columns**")
+            st.write(profile["numeric_columns"])
+
+            st.write("**Categorical Columns**")
+            st.write(profile["categorical_columns"])
+
+            st.write("**Datetime Columns**")
+            st.write(profile["datetime_columns"])
+
+            st.write("**Missing Values by Column**")
+            st.json(profile["missing_values"])
+
+            st.write("**Numeric Summary**")
+            st.json(profile["numeric_summary"])
+
+            st.write("**Categorical Summary**")
+            st.json(profile["categorical_summary"])
+
+        st.divider()
+
+        st.subheader("Configure Machine Learning")
+
+        target_column = st.selectbox(
+            "Select the target column",
+            options=df.columns.tolist(),
+        )
+
+        test_size = st.slider(
+            "Test dataset percentage",
+            min_value=10,
+            max_value=40,
+            value=20,
+            step=5,
+        )
+
+        if st.button("Run AutoML", type="primary"):
+
+            with st.spinner("Training and evaluating models..."):
+
+                model_path = Path("models/automl_model.joblib")
+
+                try:
+                    result = run_automl(
+                        df=df,
+                        target_column=target_column,
+                        test_size=test_size / 100,
+                        model_path=model_path,
+                    )
+
+                    st.session_state["automl_result"] = result
+                    st.session_state["automl_filename"] = uploaded_file.name
+
+                except Exception as error:
+                    st.error(f"AutoML execution failed: {error}")
+
+        if (
+            "automl_result" in st.session_state
+            and st.session_state.get("automl_filename") == uploaded_file.name
+        ):
+
+            result = st.session_state["automl_result"]
+
+            st.divider()
+            st.subheader("AutoML Results")
+
+            st.write(f"**Detected Task:** {result['task_type'].title()}")
+            st.write(f"**Best Model:** {result['best_model_name']}")
+
+            st.subheader("Model Comparison")
+            st.dataframe(
+                result["comparison"],
+                use_container_width=True,
+            )
+
+            st.subheader("Best Model Metrics")
+
+            metric_columns = st.columns(len(result["metrics"]))
+
+            for column, (metric, value) in zip(
+                metric_columns,
+                result["metrics"].items(),
+            ):
+                column.metric(metric.replace("_", " ").title(), f"{value:.4f}")
+
+            st.subheader("Test Predictions")
+
+            prediction_results = result["test_features"].copy()
+            prediction_results["Actual"] = result["test_target"].values
+            prediction_results["Predicted"] = result["predictions"]
+
+            st.dataframe(
+                prediction_results,
+                use_container_width=True,
+            )
+
+            model_file = Path("models/automl_model.joblib")
+
+            if model_file.exists():
+                st.download_button(
+                    label="Download Trained Model",
+                    data=model_file.read_bytes(),
+                    file_name="automl_model.joblib",
+                    mime="application/octet-stream",
+                )
+
+    except Exception as error:
+        st.error(f"Unable to process dataset: {error}")
+
+else:
+    st.info("Upload a CSV or Excel dataset to get started.")
