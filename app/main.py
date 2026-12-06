@@ -5,6 +5,7 @@ import streamlit as st
 from src.data.loader import load_dataset
 from src.data.profiler import profile_dataset
 from src.workflow.automl import run_automl
+from src.explainability.explainer import explain_model
 
 st.set_page_config(
     page_title="AutoML Platform",
@@ -97,6 +98,16 @@ if uploaded_file is not None:
                         model_path=model_path,
                     )
 
+                    try:
+                        result["feature_importance"] = explain_model(
+                            model=result["best_model"],
+                            X_test=result["test_features"],
+                            y_test=result["test_target"],
+                            task_type=result["task_type"],
+                        )
+                    except Exception as error:
+                        result["explainability_error"] = str(error)
+
                     st.session_state["automl_result"] = result
                     st.session_state["automl_filename"] = uploaded_file.name
 
@@ -130,7 +141,37 @@ if uploaded_file is not None:
                 metric_columns,
                 result["metrics"].items(),
             ):
-                column.metric(metric.replace("_", " ").title(), f"{value:.4f}")
+                column.metric(
+                    metric.replace("_", " ").title(),
+                    f"{value:.4f}",
+                )
+
+            st.divider()
+            st.subheader("Feature Importance")
+
+            if "feature_importance" in result:
+
+                importance_df = result["feature_importance"]
+
+                st.write(
+                    "This chart shows how much each feature contributes "
+                    "to the model's predictive performance."
+                )
+
+                st.bar_chart(importance_df.set_index("feature")["importance_mean"])
+
+                st.write("**Feature Importance Details**")
+
+                st.dataframe(
+                    importance_df,
+                    use_container_width=True,
+                )
+
+            elif "explainability_error" in result:
+                st.warning(
+                    f"Feature importance could not be calculated: "
+                    f"{result['explainability_error']}"
+                )
 
             st.subheader("Test Predictions")
 
