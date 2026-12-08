@@ -6,6 +6,7 @@ from src.data.loader import load_dataset
 from src.data.profiler import profile_dataset
 from src.workflow.automl import run_automl
 from src.explainability.explainer import explain_model
+from src.insights.insight_engine import generate_insights
 
 st.set_page_config(
     page_title="AutoML Platform",
@@ -107,6 +108,14 @@ if uploaded_file is not None:
                         )
                     except Exception as error:
                         result["explainability_error"] = str(error)
+                    try:
+                        result["insights"] = generate_insights(
+                            task_type=result["task_type"],
+                            metrics=result["metrics"],
+                            feature_importance=result.get("feature_importance"),
+                        )
+                    except Exception as error:
+                        result["insights_error"] = str(error)
 
                     st.session_state["automl_result"] = result
                     st.session_state["automl_filename"] = uploaded_file.name
@@ -174,6 +183,18 @@ if uploaded_file is not None:
                 )
 
             st.subheader("Test Predictions")
+            st.divider()
+            st.subheader("Business Insights")
+
+            if "insights" in result:
+                for insight in result["insights"]:
+                    st.info(insight)
+
+            elif "insights_error" in result:
+                st.warning(
+                    f"Business insights could not be generated: "
+                    f"{result['insights_error']}"
+                )
 
             prediction_results = result["test_features"].copy()
             prediction_results["Actual"] = result["test_target"].values
