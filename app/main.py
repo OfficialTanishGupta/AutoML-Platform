@@ -7,6 +7,7 @@ from src.data.profiler import profile_dataset
 from src.workflow.automl import run_automl
 from src.explainability.explainer import explain_model
 from src.insights.insight_engine import generate_insights
+from src.insights.prediction_insights import explain_prediction
 
 st.set_page_config(
     page_title="AutoML Platform",
@@ -108,6 +109,7 @@ if uploaded_file is not None:
                         )
                     except Exception as error:
                         result["explainability_error"] = str(error)
+
                     try:
                         result["insights"] = generate_insights(
                             task_type=result["task_type"],
@@ -182,7 +184,6 @@ if uploaded_file is not None:
                     f"{result['explainability_error']}"
                 )
 
-            st.subheader("Test Predictions")
             st.divider()
             st.subheader("Business Insights")
 
@@ -196,6 +197,9 @@ if uploaded_file is not None:
                     f"{result['insights_error']}"
                 )
 
+            st.divider()
+            st.subheader("Test Predictions")
+
             prediction_results = result["test_features"].copy()
             prediction_results["Actual"] = result["test_target"].values
             prediction_results["Predicted"] = result["predictions"]
@@ -204,6 +208,111 @@ if uploaded_file is not None:
                 prediction_results,
                 use_container_width=True,
             )
+
+            # Individual Prediction Insights
+            st.divider()
+            st.subheader("Individual Prediction Insights")
+
+            st.write(
+                "Select an individual test record to understand "
+                "how the trained model arrives at its prediction."
+            )
+
+            test_features = result["test_features"]
+
+            if len(test_features) > 0:
+
+                selected_position = st.selectbox(
+                    "Select a test record",
+                    options=list(range(len(test_features))),
+                    format_func=lambda position: (
+                        f"Test Record {position + 1} "
+                        f"(Row Index: {test_features.index[position]})"
+                    ),
+                )
+
+                input_record = test_features.iloc[[selected_position]].copy()
+
+                actual_value = result["test_target"].iloc[selected_position]
+
+                try:
+                    with st.spinner("Generating prediction explanation..."):
+
+                        prediction_result = explain_prediction(
+                            model=result["best_model"],
+                            input_data=input_record,
+                            task_type=result["task_type"],
+                        )
+
+                    st.write("**Selected Input Record**")
+                    st.dataframe(
+                        input_record,
+                        use_container_width=True,
+                    )
+
+                    st.write(f"**Actual Value:** {actual_value}")
+
+                    if result["task_type"] == "classification":
+
+                        prediction_col, confidence_col = st.columns(2)
+
+                        prediction_col.metric(
+                            "Predicted Class",
+                            str(prediction_result["prediction"]),
+                        )
+
+                        confidence_col.metric(
+                            "Prediction Confidence",
+                            f"{prediction_result['confidence']:.2%}",
+                        )
+
+                        st.write("**Class Probabilities**")
+                        st.json(prediction_result["class_probabilities"])
+
+                    else:
+
+                        st.metric(
+                            "Predicted Numerical Value",
+                            f"{prediction_result['prediction']:.4f}",
+                        )
+
+                    st.info(prediction_result["summary"])
+
+                    st.write("**Feature-Level Prediction Effects**")
+
+                    feature_effects = prediction_result["feature_effects"]
+
+                    if feature_effects:
+                        st.dataframe(
+                            feature_effects,
+                            use_container_width=True,
+                        )
+
+                        st.write("**Explanation**")
+
+                        for explanation in prediction_result["explanation"]:
+                            st.write(f"- {explanation}")
+
+                        st.caption(
+                            "These effects are based on one-feature-at-a-time "
+                            "perturbation tests. They describe model sensitivity, "
+                            "not causal relationships."
+                        )
+
+                    else:
+                        st.info(
+                            "No numeric or boolean feature effects "
+                            "could be calculated for this record."
+                        )
+
+                except Exception as error:
+                    st.warning(
+                        f"Individual prediction explanation could not "
+                        f"be generated: {error}"
+                    )
+
+            else:
+                st.info("No test records are available for explanation.")
 
             model_file = Path("models/automl_model.joblib")
 
